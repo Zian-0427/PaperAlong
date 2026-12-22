@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ReadingMeter:Decodable {
     var pages:Int?, textTotal:Int?, textSaved:Int?, visualTotal:Int?, visualSaved:Int?
+    var translationTotal:Int?, translationSaved:Int?, translationBatch:Int?, translationBatches:Int?, translationState:String?
     var guideReady:Bool?, stage:String?, savedPage:Int?, mappingPage:Int?
     var readState:String?, mapState:String?, readTime:Double?, mapTime:Double?
     var readChars:Int?, mapChars:Int?, sample:String?
@@ -30,6 +31,9 @@ final class ReadingRun:ObservableObject {
         let missing=v.pendingIds?.count ?? 0
         meter.textSaved=v.units.count
         meter.textTotal=v.units.count+missing
+        if let done=v.translations?.count,done>0 {
+            meter.translationSaved=done;meter.translationTotal=max(done,v.units.count+missing)
+        }
         meter.guideReady=saved["guide"] != nil
         let n=saved.keys.filter{$0 != "guide"}.count
         meter.visualSaved=n
@@ -50,6 +54,7 @@ final class ReadingRun:ObservableObject {
         let counts:(Int?,Int?)
         switch meter.stage {
         case "正文","补读": counts=(meter.textSaved,meter.textTotal)
+        case "译文": counts=(meter.translationSaved,meter.translationTotal)
         case "图表与公式": counts=(meter.visualSaved,meter.visualTotal)
         default:return nil
         }
@@ -63,6 +68,7 @@ final class ReadingRun:ObservableObject {
         if meter.mapState=="retry" || meter.readState=="retry" {return "连接重试中"}
         if meter.stage=="拾遗" {return "拾遗 · 核对漏段"}
         if meter.stage=="补读",let n=meter.textTotal,let k=meter.textSaved,k<n{return "补读剩余 \(n-k) 段"}
+        if meter.stage=="译文" {return "译文 \(meter.translationSaved ?? 0)/\(meter.translationTotal ?? 0)"}
         if meter.stage=="图表与公式" {return "图表 \(meter.visualSaved ?? 0)/\(meter.visualTotal ?? 0)"}
         if meter.stage=="全局导读" {return (meter.mapTime ?? 0) > (meter.readTime ?? 0) ? "对齐导读":"撰写导读"}
         if meter.stage=="正文",meter.guideReady==true,(meter.textSaved ?? 0)==0 {return "撰写逐段伴读"}
@@ -193,11 +199,22 @@ struct RunDetail:View {
                 Text(run.model).font(.caption).foregroundStyle(muted).lineLimit(1)
                 Divider()
                 HStack{Text(run.stage).foregroundStyle(accent).lineLimit(2);Spacer()}
-                if let n=m.textTotal,n>0 {
+                if m.stage=="译文",let n=m.translationTotal,n>0 {
+                    ProgressView(value:Double(m.translationSaved ?? 0),total:Double(n)).tint(accent).respond(to:m.translationSaved,with:Motion.slide)
+                } else if let n=m.textTotal,n>0 {
                     ProgressView(value:Double(m.textSaved ?? 0),total:Double(n)).tint(accent).respond(to:m.textSaved,with:Motion.slide)
                 }
-                line("全局导读",m.guideReady==true ? "已对齐":"待完成")
-                line(run.restored ? "本版正文":"本次正文",(m.savedPage.map{"最近对齐第 \($0) 页 · "} ?? "")+"\(m.textSaved ?? 0) / \(m.textTotal ?? 0) 段")
+                if (m.textTotal ?? 0)>0 {
+                    line("全局导读",m.guideReady==true ? "已对齐":"待完成")
+                    line(run.restored ? "本版正文":"本次正文",(m.savedPage.map{"最近对齐第 \($0) 页 · "} ?? "")+"\(m.textSaved ?? 0) / \(m.textTotal ?? 0) 段")
+                }
+                if let total=m.translationTotal,total>0 {
+                    line("忠实译文","\(m.translationSaved ?? 0) / \(total) 段已保存")
+                    if let batch=m.translationBatch,let batches=m.translationBatches,run.ended==nil {
+                        let phase:[String:String]=["waiting":"等待回复","checking":"核对","saved":"已保存"]
+                        line("当前批次","\(batch) / \(batches) · \(phase[m.translationState ?? ""] ?? "准备")")
+                    }
+                }
                 line("图表与公式","\(m.visualSaved ?? 0) / \(m.visualTotal ?? 0) 项")
                 if let usage=run.usage {
                     if let detail=run.usageDetail {

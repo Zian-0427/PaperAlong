@@ -503,6 +503,7 @@ def save_version(i,h,parent,rows,order,agent,scope,model='',done=(),dry=False,ef
     k=uuid.uuid4().hex[:16]
     v=snapshot(k,parent['id'],agent,scope,rows,model,done=done,effort=effort)
     if 'insightIds' in parent:v['insightIds']=parent['insightIds']
+    if parent.get('translations'):v['translations']={k:t for k,t in parent['translations'].items() if k in order}
     bounds=parent.get('pageRange')
     if bounds and all(bounds['start']<=int(r['ids'][0].split('-')[0][1:])<=bounds['end'] for r in rows):
         v['pageRange']=bounds
@@ -963,6 +964,64 @@ def compatible(catalog,v):
     return [u for u in v['units'] if len(u['ids'])==1 and all(k in current and
             (not old or original.get(k)==current[k]) for k in u['ids'])]
 
+def compatible_translations(catalog,v):
+    """Faithful translations saved with an edition, restricted to paragraphs whose text is unchanged."""
+    previous=edition_blocks(catalog,v['id'])
+    old=previous is not catalog['blocks']
+    original={r['id']:r['text'] for r in previous} if old else {}
+    current={r['id']:r['text'] for r in catalog['blocks']}
+    return {k:t for k,t in (v.get('translations') or {}).items() if isinstance(t,str) and t.strip() and k in current
+            and (not old or original.get(k)==current[k])}
+
+def store_translations(i,key,order,translations,usage=False):
+    with lock():
+        h=archive(i)
+        dest=select_version(h,key)
+        dest['translations']={k:translations[k] for k in sorted(translations,key=lambda k:order.get(k,-1))}
+        if usage:dest.update(ledger.summary())
+        write(history_path(i),h)
+
+def translate(b,bl,order,scope,done,version,save,meter):
+    """Translate missing paragraphs in small batches. A batch is saved only after its IDs check out."""
+    from flow import TRANSLATE_ROLE,TRANSLATE_SCHEMA,translation_batches,translation_texts,SAFETY
+    batches=translation_batches([r for r in bl if r['id'] in scope and r['id'] not in done])
+    saved=lambda:sum(k in scope for k in done)
+    meter.update(stage='译文',translationTotal=len(scope),translationSaved=saved(),translationBatches=len(batches))
+    for n,batch in enumerate(batches,1):
+        ids=[r['id'] for r in batch]
+        first,last=order[ids[0]],order[ids[-1]]
+        meter.update(translationBatch=n,translationState='waiting')
+        output(progress='译文第 %d / %d 批 · 等待回复'%(n,len(batches)))
+        nearby=[[r['id'],r['text'][:900]] for r in bl[max(0,first-1):last+2] if r['id'] not in ids]
+        prior=[[r['id'],done[r['id']][-900:]] for r in bl[max(0,first-2):first] if r['id'] in done]
+        question=TRANSLATE_ROLE+' '+SAFETY+'\n'+pack(dict(title=b['title'],nearby=nearby,previousTranslations=prior,targets=[[r['id'],r['text']] for r in batch]))
+        reply,model=run_reader(question,structured=True,form=TRANSLATE_SCHEMA,usageRole='译文')
+        meter.update(translationState='checking')
+        try:texts=translation_texts(reply,ids,unique)
+        except ValueError as e:raise ValueError('译文第 %d / %d 批未通过核对（%s），已保存先前批次，可继续补全译文。'%(n,len(batches),e))
+        done.update(texts);save()
+        meter.update(translationSaved=saved(),translationState='saved')
+        output(progress='译文已保存 %d / %d 段'%(saved(),len(scope)),version=version())
+
+def generate_translations(b,a):
+    """Fill missing translations of an existing edition in place. Reading notes are never touched."""
+    i=b['id'];bl=source(b)
+    order={x['id']:j for j,x in enumerate(bl)}
+    if not bl:raise ValueError('该 PDF 暂无可定位的文字。')
+    v=select_version(archive(i),a.version)
+    if not v['id'] or not v['units']:raise ValueError('请先生成伴读，再补全译文。')
+    catalog=index(b)
+    span=v.get('pageRange')
+    wanted=paragraph_ids(b,bl)
+    scope={r['id'] for r in bl if r['id'] in wanted and (not span or span['start']<=r['page']<=span['end'])}
+    if span and span.get('stop'):scope={k for k in scope if order[k]<order[span['stop']]}
+    if edition_blocks(catalog,v['id']) is not catalog['blocks']:scope&={k for u in compatible(catalog,v) for k in u['ids']}
+    done=compatible_translations(catalog,v)
+    if all(k in done for k in scope):return dict(message='所选范围的译文已完成。',version=v['id'],count=0)
+    from flow import Meter
+    translate(b,bl,order,scope,done,lambda:v['id'],lambda:store_translations(i,v['id'],order,done),Meter(output))
+    return dict(effort=used,message='已补全 %d 段译文'%len(scope),version=v['id'],count=0)
+
 def paragraph_ids(b,rows):
     # Keep all blocks clickable. Only prose and captions become automatic reading tasks.
     areas={};listing=set()
@@ -1092,6 +1151,7 @@ def reading_span(b,a):
     return dict(start=start,end=end,total=total,mode=mode)
 
 def generate(b,a):
+    if a.translations_only:return generate_translations(b,a)
     with contextlib.ExitStack() as stack:
         return generate_in_session(b,a,stack)
 
@@ -1147,6 +1207,8 @@ def generate_in_session(b,a,stack):
     if stop:scope={k for k in scope if order[k]<order[stop]}
     rows=[] if a.new and full else [u for u in units if not a.new or u['ids'][0] not in scope]
     remaining=scope-{r['ids'][0] for r in rows}
+    # Translations do not depend on the reading, so a new edition keeps those already saved.
+    translations={k:t for k,t in compatible_translations(index(b),v).items() if k in order and (not restricted or k in scope)}
     catalog=objects(b,bl) if full else []
     # Old editions keep their original notes. Carry only prose into a new, grouped edition.
     grouped={k for item in catalog if item['kind']=='algorithm' for k in item['members']}
@@ -1212,6 +1274,7 @@ def generate_in_session(b,a,stack):
             dest.update(ledger.summary())
             dest.update(scope=title if not remaining and not extras else title+' · 部分完成',
                 insightIds=associated,pendingInsights=sorted(extras),
+                translations={k:translations[k] for k in sorted(translations,key=order.get)},
                 units=sorted(rows+new,key=lambda u:order[u['ids'][0]]),model=', '.join(models),
                 effort=used,done=sorted(complete),pendingIds=pending,
                 pendingReasons={k:reasons[k] for k in pending if k in reasons},
@@ -1417,6 +1480,8 @@ def generate_in_session(b,a,stack):
             existing.update({u['ids'][0]:u['claim']+' '+u['detail'] for u in notes})
             checkpoint()
         output(progress='拾遗完成 · 已补讲 %d 段，待核对 %d 段'%(len(gaps)-len(remaining),len(remaining)))
+    if key and not a.no_translation and scope-translations.keys():
+        translate(b,bl,order,scope,translations,lambda:key,lambda:store_translations(i,key,order,translations,usage=True),meter)
     if remaining or extras:
         parts=[]
         if remaining:parts.append('%d 段原文'%len(remaining))
@@ -1618,6 +1683,8 @@ def main():
             cmd.add_argument('--new',action='store_true');cmd.add_argument('--version')
             cmd.add_argument('--include-crop',action='append')
             cmd.add_argument('--recover',action='store_true',help='对齐后仅补讲漏段')
+            cmd.add_argument('--no-translation',action='store_true',help='生成伴读时不同时请求逐段译文')
+            cmd.add_argument('--translations-only',action='store_true',help='只为所选版本补全缺失的忠实译文，不改动伴读')
             cmd.add_argument('--prompt-overrides',action='store_true',help='从标准输入接收本次提示词 JSON')
     for cmd,helptext in [('read','读取段落、原文和已有伴读'),('write','写入逐段伴读，格式和写法见 bandu prompt'),('prepare','建立段落索引')]:
         p=sub.add_parser(cmd,help=helptext);p.add_argument('paper')
@@ -1704,6 +1771,7 @@ def main():
     if a.paragraphs:ver=dict(ver,units=compatible(obj,ver))
     else:obj=dict(obj,blocks=edition_blocks(obj,ver['id']))
     wanted=paragraph_ids(b,obj['blocks'])
+    saved={} if a.legacy else compatible_translations(index(b),ver) if a.paragraphs else ver.get('translations') or {}
     mapping={} if a.legacy else {k:u for u in ver['units'] for k in u['ids']}
     if a.id and not any(r['id']==a.id for r in obj['blocks']):raise ValueError('无效段落')
     rows=[];units={}
@@ -1714,7 +1782,7 @@ def main():
         if (a.missing and (key in notes or u)) or (a.ungrouped and u):continue
         if u:units[u['ids'][0]]=u
         zh=(u['claim']+'\n'+u['detail']).strip() if u else notes.get(key,'')
-        rows.append(dict(id=key,page=r['page'],text=r['text'],paragraph=key in wanted,zh=zh,unit=u['ids'][0] if u else None))
+        rows.append(dict(id=key,page=r['page'],text=r['text'],paragraph=key in wanted,zh=zh,translation=saved.get(key,''),unit=u['ids'][0] if u else None))
     return dict(paper=b['id'],title=b['title'],file=b['path'],category=b.get('category','未分类'),blocks=rows,units=list(units.values()),version=None if a.legacy else metadata(ver))
 if __name__=='__main__':
     try:

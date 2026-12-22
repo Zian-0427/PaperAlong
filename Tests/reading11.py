@@ -80,6 +80,9 @@ with tempfile.TemporaryDirectory(prefix='paperalong-11-') as work:
             calls.append(missing)
             assert any(r['note'] for r in context['context'])
             return json.dumps(dict(results=[dict(id=k,text='这段引出下一小节。' if k!='p001-04' else '',reason='原文残缺' if k=='p001-04' else '') for k in missing])),'mock'
+        if kwargs.get('usageRole')=='译文':
+            targets=json.loads(q.splitlines()[-1])['targets']
+            return json.dumps(dict(translations=[dict(id=k,text='译文') for k,_ in targets])),'mock'
         if '"drafts":' in q:return json.dumps(dict(pairs=[dict(n=1,id='p001-01')])),'mock'
         return '【逐段伴读】\n首段讲解。','mock'
     api['run_reader']=respond
@@ -87,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='paperalong-11-') as work:
         b['id']='retry'+str(recover)
         root=api['base'](b['id'])
         write(root/'index.json',dict(layout=5,toc=[],blocks=paragraphs))
-        opts=Args(id=None,page=1,new=False,version=None,recover=recover,include_crop=[],prompt_overrides=False)
+        opts=Args(id=None,page=1,new=False,version=None,recover=recover,include_crop=[],prompt_overrides=False,translations_only=False,no_translation=False)
         try:api['generate'](b,opts)
         except ValueError as e:assert '未能可靠对齐' in str(e),e
         latest=api['select_version'](api['archive'](b['id']))
@@ -102,3 +105,44 @@ with tempfile.TemporaryDirectory(prefix='paperalong-11-') as work:
     assert len(calls)==1
     assert not recover_notes('{"results":[{"id":"x","text":"x","reason":""},{"id":"x","text":"x","reason":""}]}',['x'],api['unique'])[0]
     print('Pass: opt-in recovery, no unnecessary calls, unknown and duplicate IDs rejected, unresolved source stays pending')
+    # Translation runs in small batches. One bad batch keeps the earlier ones, and a later run fills only the gap.
+    batches=[];broken=[True]
+    def translator(q,**kwargs):
+        if kwargs.get('usageRole')!='译文':return respond(q,**kwargs)
+        ids=[k for k,_ in json.loads(q.splitlines()[-1])['targets']]
+        batches.append(ids)
+        if broken[0] and len(batches)==2:ids=ids[::-1]
+        return json.dumps(dict(translations=[dict(id=k,text='译文 '+k) for k in ids])),'mock'
+    api['run_reader']=translator
+    b['id']='batches'
+    root=api['base'](b['id'])
+    write(root/'index.json',dict(layout=5,toc=[],blocks=[row(j+1,'Paragraph %d. This is a regular paragraph with enough words for reading.'%j,.1,.02+j*.04,.92) for j in range(20)]))
+    opts=Args(id=None,page=1,new=False,version=None,recover=False,include_crop=[],prompt_overrides=False,translations_only=False,no_translation=False)
+    try:api['generate'](b,opts)
+    except ValueError as e:assert '第 2 / 3 批' in str(e) and '已保存先前批次' in str(e),e
+    else:raise AssertionError('a reply with the wrong IDs must stop the run')
+    edition=api['select_version'](api['archive'](b['id']))
+    assert [len(x) for x in batches]==[8,8] and list(edition['translations'])==batches[0]
+    prose=edition['units']
+    assert len(prose)==1
+    broken[0]=False;batches.clear()
+    result=api['generate'](b,Args(version=None,translations_only=True))
+    edition=api['select_version'](api['archive'](b['id']))
+    assert result['version']==edition['id'] and edition['units']==prose,'completing translations must edit the edition in place'
+    assert [len(x) for x in batches]==[8,4] and len(edition['translations'])==20
+    assert edition['translations']['p001-03']=='译文 p001-03'
+    batches.clear()
+    assert '已完成' in api['generate'](b,Args(version=None,translations_only=True))['message'] and not batches
+    assert api['read'](root/'history.json',{}) and api['compatible_translations'](api['index'](b),edition)==edition['translations']
+    # With the switch off no translation request is sent, and the explicit fill still works.
+    batches.clear();b['id']='optout'
+    root=api['base'](b['id'])
+    write(root/'index.json',dict(layout=5,toc=[],blocks=[row(j+1,'Paragraph %d. This is a regular paragraph with enough words for reading.'%j,.1,.02+j*.04,.92) for j in range(6)]))
+    opts.no_translation=True
+    try:api['generate'](b,opts)
+    except ValueError as e:assert '未能可靠对齐' in str(e),e
+    edition=api['select_version'](api['archive'](b['id']))
+    assert edition['units'] and not edition.get('translations') and not batches
+    api['generate'](b,Args(version=None,translations_only=True))
+    assert len(api['select_version'](api['archive'](b['id']))['translations'])==6 and batches
+    print('Pass: translation batches, ID check, partial save, resume without rewriting notes, opt-out sends no request')

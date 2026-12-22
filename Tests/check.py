@@ -83,6 +83,10 @@ records=call('insights',a)['records']
 assert [v['target'] for v in records]==['guide']+[v['id'] for v in visuals]
 assert '已完成' in call(*args,'--version',res['version'])['message']
 print('Pass: guide checkpoint before any paragraphs, interrupted resume, no repeat guide, visual order')
+rows=[r for r in call('read',a,'--paragraphs','--version',res['version'])['blocks'] if r['unit']]
+assert rows and all(r['translation']==('译文：'+r['text']) for r in rows)
+assert '已完成' in call('generate',a,'--main-text','--translations-only','--runner',runner,'--version',res['version'])['message']
+print('Pass: faithful translation saved with the edition, nothing left to translate')
 call('rename',a,'Read Together')
 assert call('versions',a)['active']==res['version']
 assert call('read',a,'--paragraphs')['units']

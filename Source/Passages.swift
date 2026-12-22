@@ -105,8 +105,8 @@ private struct NoteRow:View {
             source
             Spacer(minLength:0)
             HStack(spacing:6) {
-                if let note=s.notes[block.id] {
-                    CopyPassage(text:note.text)
+                if let text=s.passageMode == .translation ? s.translations[block.id]:s.notes[block.id]?.text {
+                    CopyPassage(text:text)
                         .opacity(hover ? 1:0).allowsHitTesting(hover).accessibilityHidden(!hover)
                         .respond(to:hover)
                 }
@@ -115,7 +115,32 @@ private struct NoteRow:View {
                 .allowsHitTesting(current || hover).respond(to:current || hover,with:Motion.slide)
         }.font(.system(size:12.5,weight:.medium)).foregroundStyle(muted).frame(height:27)
     }
+    private var hasContent:Bool {s.notes[block.id] != nil || s.translations[block.id] != nil}
+    @ViewBuilder private var translation:some View {
+        VStack(alignment:.leading,spacing:7) {
+            Text("忠实译文").font(.caption.weight(.semibold)).foregroundStyle(accent)
+            if let text=s.translations[block.id] {
+                FormulaText(content:text,size:s.textSize,inline:true).foregroundStyle(night)
+                    .onTapGesture{locate(block)}
+            } else {
+                Text(s.isGenerating ? "译文稍后生成":"这段暂无译文，可点击上方「补全译文」。")
+                    .font(.system(size:s.textSize-1)).foregroundStyle(muted)
+            }
+        }
+    }
     @ViewBuilder private var explanation:some View {
+        switch s.passageMode {
+        case .reader:reading
+        case .translation:if hasContent {translation} else {reading}
+        case .both:
+            reading
+            if hasContent {
+                Divider().opacity(0.45)
+                translation
+            }
+        }
+    }
+    @ViewBuilder private var reading:some View {
             if let note=s.notes[block.id] {
                 let typeset=FormulaText.needsTypesetting(note.claim)
                 if typeset {
@@ -244,6 +269,19 @@ struct Passages:View {
                         Color.clear.frame(height:max(0,panel.size.height-110))
                     }.frame(maxWidth:760).frame(maxWidth:.infinity)
                         .padding(.horizontal,panel.size.width<470 ? 9:15).padding(.vertical,6)
+                }.safeAreaInset(edge:.top,spacing:0) {
+                    HStack(spacing:10) {
+                        Picker("分段显示",selection:$s.passageMode) {
+                            ForEach(PassageDisplayMode.allCases){Text($0.title).tag($0)}
+                        }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth:340)
+                        if s.untranslated>0 {
+                            Button("补全译文"){s.translateMissing()}.buttonStyle(.bordered).controlSize(.small)
+                                .disabled(s.isGenerating || !s.busy.isEmpty)
+                                .help("只为尚无译文的 \(s.untranslated) 段生成忠实译文，不改动已有伴读")
+                        }
+                        Spacer(minLength:0)
+                    }.padding(.horizontal,15).padding(.vertical,8).frame(maxWidth:.infinity)
+                        .background(.regularMaterial).overlay(alignment:.bottom){Divider()}
                 }.onChange(of:s.jumpCount,initial:true){old,new in
                     let key=s.focusID
                     guard !key.isEmpty else{return}

@@ -36,6 +36,7 @@ struct Edition:Decodable,Identifiable {
     let pendingIds:[String]?
     let pendingInsights:[String]?
     let insightIds:[String:String]?
+    let translations:[String:String]?
     var label:String {[agent,modelSummary(model,effort)].filter{!$0.isEmpty}.joined(separator:" · ")}
 }
 struct History:Decodable {
@@ -235,15 +236,22 @@ extension Store {
         guard ReadingAgent.shared.ready else{readingSettingsFor=b.id;return}
         generate(range:nil)
     }
+    // Fills only the missing faithful translations of the current edition. Notes stay as they are.
+    func translateMissing(){
+        guard untranslated>0 else{return}
+        generate(translationsOnly:true,range:activeSpan)
+    }
     // A nil range means the one-click default. Resolve it per paper without blocking navigation.
-    func generate(fresh:Bool=false,overrides:[String:String]=[:],range:ReadingSpan?){
+    func generate(fresh:Bool=false,translationsOnly:Bool=false,overrides:[String:String]=[:],range:ReadingSpan?){
         guard let b=book,!isGenerating,!index.blocks.isEmpty,busy.isEmpty else{return}
         let reader=ReadingAgent.shared
         guard reader.ready else{error="请先选择可用的阅读 Agent。";return}
         let run=ReadingRun(reader.caption+(reader.hasModel ? " · "+effortName(reader.effort):""),b.title)
         let task=PaperReading(book:b,sourceID:active,run:run,fresh:fresh)
-        let showOverview=active.isEmpty || fresh || insight(for:"guide")==nil
+        let showOverview = !translationsOnly && (active.isEmpty || fresh || insight(for:"guide")==nil)
         var args=["generate",b.id,"--version",active]+reader.flags
+        if translationsOnly {args.append("--translations-only")}
+        else if prefs.object(forKey:"reader.translate") as? Bool == false {args.append("--no-translation")}
         for crop in visualList where crop.kind=="crop" {args+=["--include-crop",crop.id]}
         if prefs.bool(forKey:"reader.recover"){args.append("--recover")}
         if fresh {args+=["--new"]}

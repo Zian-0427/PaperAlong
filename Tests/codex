@@ -7,6 +7,12 @@ thread='offline-session'
 def send(**d):print(json.dumps(d),flush=True)
 def event(method,**extra):
     send(method=method,params=dict(threadId=thread,turnId=turn,**extra))
+if sys.argv[1:2]==['exec']:
+    # Stateless `codex exec`, used by one-shot structured requests such as translation batches.
+    reply=subprocess.run([runner],text=True,input=sys.stdin.read(),capture_output=True,check=True).stdout
+    Path(sys.argv[sys.argv.index('-o')+1]).write_text(reply)
+    print('tokens used\n12',file=sys.stderr)
+    sys.exit(0)
 paper=''
 for line in sys.stdin:
     request=json.loads(line)

@@ -10,6 +10,9 @@ elif '将全局导读对齐' in q:
 elif '"drafts":' in q:
     data=json.loads(q.splitlines()[-1])
     print(json.dumps(dict(pairs=[dict(n=n,id=row[0]) for (n,t),row in zip(data['drafts'],data['original'])])))
+elif '论文翻译员' in q:
+    data=json.loads(q.splitlines()[-1])
+    print(json.dumps(dict(translations=[dict(id=k,text='译文：'+text) for k,text in data['targets']]),ensure_ascii=False))
 elif '【全局导读】' in q:
     assert '【逐段伴读】' not in q
     print("【全局导读】\n先看方法的假设，再看实验如何检验它。\n\n[[图 1@1]]")

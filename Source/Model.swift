@@ -51,6 +51,11 @@ struct UnitNote: Decodable,Identifiable {
     var id:String {ids.first ?? ""}
     var text:String {[claim,detail].filter{!$0.isEmpty}.joined(separator:"\n")}
 }
+enum PassageDisplayMode:String,CaseIterable,Identifiable {
+    case reader, both, translation
+    var id:String {rawValue}
+    var title:String {switch self {case .reader:return "仅伴读";case .both:return "伴读 + 译文";case .translation:return "仅译文"}}
+}
 struct Chapter: Decodable {let title:String;let level,page:Int}
 struct Catalog: Decodable {
     let blocks:[Block];let toc:[Chapter];var layout:Int?
@@ -123,6 +128,10 @@ final class Store:ObservableObject {
         didSet {prefs.set(compact,forKey:"compact");jumpCount+=1}
     }
     @Published var detailBook:Book?
+    @Published var passageMode=PassageDisplayMode(rawValue:prefs.string(forKey:"passageDisplayMode") ?? "") ?? .both {
+        didSet {prefs.set(passageMode.rawValue,forKey:"passageDisplayMode")}
+    }
+    @Published var translations=[String:String]()
     var unitDate:Date?
     var byID=[String:Block]()
     var sectionTitles=[String:String]()
@@ -154,6 +163,8 @@ final class Store:ObservableObject {
         guard let n=paragraphIndex[key],let chapter=sectionTitles[key] else{return nil}
         return n==1 || sectionTitles[annotatedRows[n-2].id] != chapter ? chapter:nil
     }
+    // Paragraphs with a saved note but no faithful translation yet.
+    var untranslated:Int {annotatedRows.filter{translations[$0.id]==nil}.count}
     var pendingParagraphs:[String] {(edition?.pendingIds ?? []).filter{algorithmByBlock[$0]==nil}}
     func isParagraph(_ unit:UnitNote)->Bool {
         guard let item=algorithmByBlock[unit.id] else{return true}
@@ -293,9 +304,10 @@ final class Store:ObservableObject {
         historyDate=prepared == nil ? changed(b.historyURL):prepared?.0
         var table=[String:UnitNote]()
         var units=[UnitNote]()
+        var saved=[String:String]()
         let history:History?=prepared == nil ? decode(b.historyURL):prepared?.1
         if let h=history,let v=h.versions.first(where:{$0.id==h.active}){
-            editions=h.versions;active=h.active;units=v.units
+            editions=h.versions;active=h.active;units=v.units;saved=v.translations ?? [:]
         } else {
             let old:[String:String]=decode(b.noteURL) ?? [:]
             for (key,text) in old where byID[key] != nil {
@@ -330,6 +342,7 @@ final class Store:ObservableObject {
            edition?.pendingIds?.contains(selected) != true, let first=byPage[page]?.first(where:{table[$0.id] != nil}) {
             selected=first.id
         }
+        translations=saved.filter{known[$0.key] != nil}
         notes=table;noteDate=stamp;unitDate=uStamp
         positions=Dictionary(uniqueKeysWithValues:index.blocks.enumerated().map{($0.element.id,$0.offset)})
         rebuildParagraphs()

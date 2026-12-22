@@ -23,6 +23,7 @@ if [[ -f "$resources/reading.py" ]]; then
     grep -q '中文伴读' "$sandbox/prompt"
 fi
 /usr/bin/python3 Tests/alignment.py
+/usr/bin/python3 Tests/translation.py
 /usr/bin/python3 Tests/check.py "$resources/bandu"
 /usr/bin/python3 Tests/listings.py "$resources/bandu"
 /usr/bin/python3 Tests/library11.py "$resources/bandu"

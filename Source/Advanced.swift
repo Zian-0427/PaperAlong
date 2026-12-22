@@ -39,6 +39,7 @@ struct AdvancedOptions:View {
     @State private var status=""
     @ObservedObject private var agent=ReadingAgent.shared
     @AppStorage("reader.recover") private var recover=false
+    @AppStorage("reader.translate") private var translate=true
     enum Panel {case model,prompts,history}
     @State private var expanded:Panel?
     @State private var contentHeight:CGFloat=260
@@ -264,6 +265,12 @@ struct AdvancedOptions:View {
             rangeEditor
             block(.model,"模型","",modelValue){AgentSettings(agent:agent,embedded:true)}
             block(.prompts,"提示词","text.alignleft",promptsValue){prompts}
+            VStack(alignment:.leading,spacing:5){
+                Toggle("同时生成译文",isOn:$translate).toggleStyle(.switch).controlSize(.small)
+                    .font(.system(size:13,weight:.medium)).tint(accent)
+                Text("伴读时顺便生成每段的忠实译文，会多一轮请求。关闭后可随时在伴读栏点「补全译文」。")
+                    .font(.caption).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            }
             VStack(alignment:.leading,spacing:5){
                 Toggle("启用拾遗 Agent",isOn:$recover).toggleStyle(.switch).controlSize(.small)
                     .font(.system(size:13,weight:.medium)).tint(accent)
