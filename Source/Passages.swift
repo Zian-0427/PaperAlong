@@ -229,6 +229,7 @@ private struct PassagePosition:View {
 
 struct Passages:View {
     @State private var targets=ReadingTargets()
+    @State private var barHeight:CGFloat=0
     @ObservedObject var s:Store
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body:some View {
@@ -237,13 +238,29 @@ struct Passages:View {
                 ScrollView {
                     LazyVStack(spacing:s.compact ? 2:6){
                         ForEach(s.visible){ t in
-                            NoteRow(s:s,block:t).padding(.top,5).id(t.id)
+                            NoteRow(s:s,block:t).padding(.top,5)
+                                .background(GeometryReader{g in
+                                    Color.clear.preference(key:RowFrames.self,value:[t.id:g.frame(in:.named("passages"))])
+                                }).id(t.id)
                                 .onAppear{targets.nearby.insert(t.id)}
                                 .onDisappear{targets.nearby.remove(t.id)}
                         }
                         Color.clear.frame(height:max(0,panel.size.height-110))
                     }.frame(maxWidth:760).frame(maxWidth:.infinity)
                         .padding(.horizontal,panel.size.width<470 ? 9:15).padding(.vertical,6)
+                        .background(ScrollProbe(link:s.link){id in scroll.scrollTo(id,anchor:.top)})
+                }.coordinateSpace(name:"passages").onPreferenceChange(RowFrames.self){s.link.measure($0,inset:barHeight)}
+                .safeAreaInset(edge:.top,spacing:0) {
+                    HStack(spacing:10) {
+                        Spacer(minLength:0)
+                        Toggle(isOn:$s.scrollLink){
+                            Image(systemName:"arrow.up.and.down.text.horizontal")
+                        }.toggleStyle(.button).controlSize(.small).labelsHidden()
+                            .help(s.scrollLink ? "滚动联动：已开启，左右两侧互相跟随（⌥⌘L）":"滚动联动：已关闭，左右独立滚动（⌥⌘L）")
+                            .accessibilityLabel("滚动联动")
+                    }.padding(.horizontal,15).padding(.vertical,8).frame(maxWidth:.infinity)
+                        .background(.regularMaterial).overlay(alignment:.bottom){Divider()}
+                        .background(GeometryReader{g in Color.clear.onAppear{barHeight=g.size.height}.onChange(of:g.size.height){_,h in barHeight=h}})
                 }.onChange(of:s.jumpCount,initial:true){old,new in
                     let key=s.focusID
                     guard !key.isEmpty else{return}

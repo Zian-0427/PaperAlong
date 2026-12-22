@@ -58,6 +58,8 @@ class App: NSObject,NSApplicationDelegate,NSWindowDelegate {
         item(view,"放大原文",#selector(plus),"=",self)
         item(view,"缩小原文",#selector(minus),"-",self)
         item(view,"适应栏宽",#selector(reset),"0",self)
+        item(view,"滚动联动",#selector(toggleLink),"l",self)
+        view.items.last?.keyEquivalentModifierMask=[.command,.option]
         item(view,"追问当前内容",#selector(askCurrent),"j",self)
         item(view,"追问历史",#selector(history),"J",self)
         view.items.last?.keyEquivalentModifierMask=[.command,.shift]
@@ -106,6 +108,11 @@ class App: NSObject,NSApplicationDelegate,NSWindowDelegate {
     @objc func scan(){state.scan()}
     @objc func library(){state.library=true}
     @objc func reveal(){if let b=state.book{NSWorkspace.shared.activateFileViewerSelecting([b.url])}}
+    @objc func toggleLink(){state.scrollLink.toggle()}
+    @objc func validateMenuItem(_ item:NSMenuItem)->Bool {
+        if item.action==#selector(toggleLink) {item.state=state.scrollLink ? .on:.off;return state.book != nil && !state.library}
+        return true
+    }
     @objc func plus(){state.magnify(0.15)}
     @objc func minus(){state.magnify(-0.15)}
     @objc func reset(){state.magnify(0)}

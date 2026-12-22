@@ -200,7 +200,7 @@ final class ReaderPDF:PDFView {
         clip=documentView?.enclosingScrollView?.contentView
         if let v=clip {
             v.postsBoundsChangedNotifications=true
-            NotificationCenter.default.addObserver(self,selector:#selector(repaint),name:NSView.boundsDidChangeNotification,object:v)
+            NotificationCenter.default.addObserver(self,selector:#selector(scrolled),name:NSView.boundsDidChangeNotification,object:v)
         }
         if tint.superview !== self {addSubview(tint,positioned:.above,relativeTo:nil)}
         tint.frame=bounds
@@ -236,6 +236,7 @@ final class ReaderPDF:PDFView {
             if idx>=0 && idx<doc.pageCount{s.store?.setPage(idx+1)}
         }
     }
+    @objc func scrolled(){repaint();store?.link.pdfMoved()}
     @objc func repaint(){tint.stopPulse();readingHover=nil;hover=nil;hoverVisual=nil;tint.needsDisplay=true}
     func hit(_ point:NSPoint,skipVisual:Bool=false)->(Visual?,Block?) {
         guard bounds.contains(point),let p=page(for:point,nearest:false),let doc=document,let s=store else{return (nil,nil)}

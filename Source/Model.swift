@@ -122,6 +122,10 @@ final class Store:ObservableObject {
     @Published var compact=prefs.bool(forKey:"compact") {
         didSet {prefs.set(compact,forKey:"compact");jumpCount+=1}
     }
+    @Published var scrollLink=prefs.object(forKey:"scrollLink") as? Bool ?? true {
+        didSet {prefs.set(scrollLink,forKey:"scrollLink");link.settle()}
+    }
+    lazy var link=ScrollLink(self)
     @Published var detailBook:Book?
     var unitDate:Date?
     var byID=[String:Block]()
@@ -547,6 +551,7 @@ final class Store:ObservableObject {
         if !keepPanel,excerpt,let item=algorithmByBlock[t.id] {showVisual(item,reveal:reveal);return}
         if !keepPanel && (insightOpen || cropping) {closeInsight()}
         pdf.clearPreview()
+        link.settle()
         if showExcerpt != excerpt {showExcerpt=excerpt}
         if selected != t.id {
             selected=t.id
